@@ -1,4 +1,4 @@
-# dsh-delete-session
+# 会话删除
 - **拖到页脚删除** —— 把侧边栏里的对话直接拖到页脚那一条，整条变红并显示「松手删除「标题」」，松手即按「删除时询问」的设置走：开着就弹确认框，关着就直接删；多选模式下拖动仍是宿主的行排序，不会被接管
 
 **DeepSeek Harness 会话删除插件 —— 在侧边栏会话菜单里直接删除会话。**
@@ -20,7 +20,8 @@ DSH 侧边栏的会话菜单只有**重命名 / 分叉 / 归档**——归档只
 
 ### 特性
 
-- **菜单内删除** —— 注册进宿主官方槽位 `sidebar.workspaces.session.menu.item`，紧挨「归档会话」下方多出「删除会话」；会话 ID 由宿主直接注入，永远作用于你点的那一行，**不会切换当前会话**
+- **菜单内删除** —— 在「归档会话」正下方选择「删除会话」，操作只针对打开菜单的那一行。
+- **快捷键** —— 按 `Ctrl+Shift+D` 删除当前会话。打开某条会话的菜单后，快捷键会作用于该行。即使关闭了「删除时询问」，快捷键也会先弹出确认框。
 - **删除至系统回收站（默认开）** —— 会话日志、工作区记账与投影缓存一并进**系统回收站**：Windows 回收站、macOS 废纸篓、Linux 的 `gio trash`。删错了从回收站还原即可。设置页可以关掉它，关掉后就是**直接从硬盘移除，不可恢复**
 - **对话框文案跟随开关** —— 勾选时写「并放进系统回收站」，取消勾选时写「永久删除…不可恢复」。你看到的永远是你实际会得到的
 - **风险确认** —— 每次删除弹出确认对话框，显示会话标题与 ID。要不要弹这个框**只在设置页改**，弹窗里没有快捷勾选；**按住 Shift 点击**可以临时强制弹窗
@@ -59,7 +60,7 @@ dsh plugin --profile web add github:DDDMUC/dsh-delete-session
 
 ### 设置项一览
 
-插件管理页 → dsh-delete-session：
+插件管理页 → 会话删除：
 
 | 设置 | 默认 | 作用 |
 | --- | --- | --- |
@@ -234,7 +235,8 @@ This plugin puts **Delete** back where you already click: the session row's `...
 
 ### Features
 
-- **Delete from the menu** — registered through the official `sidebar.workspaces.session.menu.item` slot, right under "Archive session". The session id is injected by the host, so it always targets the row you clicked and **never switches the open session**
+- **Delete from the menu** — choose "Delete session" directly below "Archive session" to delete the row whose menu you opened.
+- **Keyboard shortcut** — press `Ctrl+Shift+D` to delete the current session or the row whose menu is open. The shortcut always asks for confirmation, even when "Ask before deleting" is off.
 - **Delete to the system trash (on by default)** — the session log, workspace accounting and projection cache go to the **system trash**: the Windows Recycle Bin, the macOS Trash, or `gio trash` on Linux. A wrong click is restored from the trash. The settings page can turn it off, and then the delete removes the files from the disk for good
 - **The sentence matches the switch** — checked says "…and puts them in the system trash"; unchecked says "permanently deletes… cannot be undone". What you read is what you get
 - **Confirmation dialog** — shows the session title and id. Whether a delete asks is changed on the plugin page only, never from the dialog; Shift-click forces the dialog back

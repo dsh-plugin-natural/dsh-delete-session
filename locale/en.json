@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session Deletion",
+    "description": "Delete one or more sessions from the sidebar. Deleted sessions go to the system trash by default."
+  }
+}

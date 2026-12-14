@@ -1,14 +1,8 @@
 // dsh-delete-session - client half.
 //
-// Integration is entirely through the host's public slot contract - no menu
-// scraping, no React internals:
-//
-//   * `sidebar.workspaces.session.menu.item` - two rows registered beside the
-//     shipped pin/rename/fork/archive rows: "Select multiple" (order 409) and
-//     "Delete session" (order 410, in the host's danger colour). Each entry
-//     renders one `role="menuitem"` button through ui-primitives'
-//     `MenuItemButton`, so it inherits the host styling and joins the menu's
-//     own keyboard walk and focus return.
+//   * `contextMenus` - Delete follows Archive in the session menu footer.
+//     Select multiple and the older host's Delete use the session item slot.
+//   * `shortcuts` - the menu hint and the keyboard command share one binding.
 //   * `shell.overlay` - the confirmation dialog, rendered with the host's
 //     `Modal` primitive instead of a hand-built backdrop.
 //   * `plugins.row.config` - the plugin page card that decides whether a
@@ -1287,9 +1281,7 @@ window.__ModuleLoader__.load({
       state.drag = null
       syncFooterMode()
       publish()
-      const needsDialog = !artifactsOff() && !artifactsAuto()
-      if (skipConfirm() && !needsDialog) deleteNow({ sessionId: drag.sessionId })
-      else openDeleteDialog(drag.sessionId, drag.title)
+      requestDelete(drag.sessionId, drag.title)
     }
 
     // --- select a whole workspace ----------------------------------------------
@@ -1676,7 +1668,7 @@ window.__ModuleLoader__.load({
             dropToDelete()
           },
         },
-          h('span', { key: 'icon', className: 'dsdel-drop-icon' }, glyph(TRASH_PATHS)),
+          h('span', { key: 'icon', className: 'dsdel-drop-icon' }, trashIcon()),
           h('span', { key: 'text', className: 'dsdel-drop-text' },
             armed ? translate('dropRelease', { name }) : translate('dropHint')),
         )
@@ -2451,7 +2443,7 @@ window.__ModuleLoader__.load({
     /** Marks a row checkbox this plugin planted. */
     const DEL_CHECK = 'dsdel-check'
 
-    /** Inline glyphs for the two rows; the host exposes no matching pair. */
+    /** Inline fallback for hosts predating the themed product icons. */
     const TRASH_PATHS = ['M4 7h16', 'M10 11v6', 'M14 11v6', 'M6 7l1 13a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-13', 'M9 7V4h6v3']
     /** A folder, for "show this file where it lives". */
     const FOLDER_PATHS = ['M3 6a1 1 0 0 1 1-1h4l2 2h8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1z']
@@ -2474,20 +2466,24 @@ window.__ModuleLoader__.load({
       )
     }
 
-    // ui-primitives' `MenuItemButton` takes a real `danger` parameter (verified
-    // against the shipped component), which puts the host's own danger class on
-    // the button. Passing it is what keeps the delete row in the host's danger
-    // colour - icon included - rather than a plugin guess.
-    //
-    // No `separatorBefore`: this migration moves the rows onto the host's slot
-    // contract and must not change how the menu looks.
+    function trashIcon() {
+      return primitives.IconTrashOutlineRegular
+        ? h(primitives.IconTrashOutlineRegular, { size: 16 }) : glyph(TRASH_PATHS)
+    }
 
-    /** "Select multiple" row (order 409, directly above the delete row). */
+    function requestDelete(sessionId, title, forceConfirm = false) {
+      if (!sessionId || state.dialog) return
+      const needsChecklist = !artifactsOff() && !artifactsAuto()
+      if (forceConfirm || needsChecklist || !skipConfirm()) openDeleteDialog(sessionId, title)
+      else if (!state.pending.has(sessionId)) deleteNow({ sessionId })
+    }
+
     function SelectMultipleMenuItem({ useMenuOpenState, t: injected }) {
       const translate = slotTranslator(injected)
       const [, setMenuOpen] = useMenuOpenState()
       return h(primitives.MenuItemButton, {
-        icon: glyph(SELECT_PATHS),
+        icon: primitives.IconChecklistOutlineRegular
+          ? h(primitives.IconChecklistOutlineRegular, { size: 16 }) : glyph(SELECT_PATHS),
         onSelect: () => {
           setMenuOpen(false)
           enterSelection()
@@ -2496,22 +2492,123 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /** "Delete session" row (order 410, in the host's danger colour). */
-    function DeleteSessionMenuItem({ sessionId, displayTitle, useMenuOpenState, t: injected }) {
+    const DELETE_COMMAND = 'session.delete'
+    const SESSION_MENU = 'sidebar.workspaces.session.menu.item'
+
+    function resolveDeleteShortcut(menus, { modal, region, source }) {
+      const active = menus?.active?.getSnapshot()
+      if (state.dialog || state.selecting || state.batch || state.batchPlan || state.picker || state.drag
+        || region === 'terminal' || source === 'iframe' || source === 'webview'
+        || (active && active.kind !== 'session')
+        || (!active && modal && modal !== 'sidebar')) return { status: 'pass' }
+
+      // The menu owns its captured row. Otherwise use the same window-local
+      // retain as session.archive, never a last-opened id shared across tabs.
+      let target = active?.value
+      if (!target) {
+        if (hostCtx.get('layout')?.panelInfo?.getSnapshot().activePanelId) return { status: 'pass' }
+        const rows = sessionsSvc?.list?.getSnapshot().byId
+        const current = Object.values(rows || {}).find(row => row.retainedBy?.mainView > 0)
+        if (!current || current.blank) return { status: 'pass' }
+        target = { sessionId: current.id, displayTitle: current.title }
+      }
+      if (!target.sessionId || state.pending.has(target.sessionId)) return { status: 'pass' }
+      return { status: 'handled', run: () => {
+        if (active) menus.close()
+        requestDelete(target.sessionId, target.displayTitle, true)
+      } }
+    }
+
+    function installDeleteShortcut(shortcuts, menus) {
+      const binding = { code: 'KeyD', modifiers: ['control', 'shift'] }
+      const resolve = context => resolveDeleteShortcut(menus, context)
+      // The Web registry admits this exact chord only on Windows.
+      if (shortcuts?.register && !(shortcuts.runtime === 'web' && shortcuts.platform !== 'windows')) {
+        try {
+          return shortcuts.register({
+            id: DELETE_COMMAND, label: () => t('menu'), aliases: ['delete session'],
+            defaults: {
+              'desktop:windows': binding, 'desktop:linux': binding, 'desktop:macos': binding,
+              'web:windows': binding,
+            },
+            regions: ['page', 'editable'], modals: ['sidebar', 'other'], resolve,
+          })
+        } catch (error) {
+          // A conflicting default must not remove the mouse action or steal the binding.
+          console.warn('[dsh-delete-session] Cannot register shortcut', error)
+          return
+        }
+      }
+
+      const onKeydown = event => {
+        if (event.defaultPrevented || event.repeat || event.isComposing || !event.ctrlKey || !event.shiftKey
+          || event.metaKey || event.altKey || event.code !== binding.code) return
+        const modal = Array.from(document.querySelectorAll(
+          primitives.modalSelector || '[aria-modal="true"], [role="menu"]',
+        )).pop()
+        const action = resolve({
+          modal: modal?.dataset?.shortcutModal || (modal ? 'other' : null),
+          region: event.target?.closest?.('.xterm') ? 'terminal' : 'page',
+        })
+        if (action.status !== 'handled') return
+        event.preventDefault()
+        action.run()
+      }
+      document.addEventListener('keydown', onKeydown)
+      return () => document.removeEventListener('keydown', onKeydown)
+    }
+
+    function installDeleteMenu(ctx, slots) {
+      // Workspace declares this slot after its own menu and shortcut services
+      // are ready. Resolve them here so load order and hot reload both work.
+      const menus = ctx.get('contextMenus')
+      const shortcuts = ctx.get('shortcuts')
+      let offMenu
+      if (menus?.register) {
+        // Structured actions don't receive the MouseEvent. Keep Shift only for
+        // the click being dispatched, including a click synthesized by the host.
+        let shiftClick = false
+        const rememberShift = event => {
+          shiftClick = event.shiftKey
+          if (shiftClick) setTimeout(() => { shiftClick = false }, 0)
+        }
+        // Archive is in the footer (600). Ordinary plugin rows always precede it.
+        const unregister = menus.register({
+          id: NS, target: 'session', order: 601,
+          observe: () => localeSvc?.subscribe ? [localeSvc] : [],
+          resolve: ({ sessionId, displayTitle }) => [{
+            id: 'delete', label: t('menu'), commandId: DELETE_COMMAND,
+            icon: { key: 'workspace.delete' }, danger: true, afterContent: true,
+            run: () => requestDelete(sessionId, displayTitle, shiftClick),
+          }],
+        })
+        document.addEventListener('click', rememberShift, true)
+        offMenu = () => {
+          document.removeEventListener('click', rememberShift, true)
+          unregister()
+        }
+      } else {
+        const archive = slots.entries?.(SESSION_MENU).find(entry => entry.options?.id === 'archive')
+        const order = archive?.options.order != null ? archive.options.order + 1 : 410
+        offMenu = slots.register({ name: SESSION_MENU, id: NS, order, locale: NS }, DeleteSessionMenuItem)
+      }
+      const offKey = installDeleteShortcut(shortcuts, menus)
+      return () => { offKey?.(); offMenu() }
+    }
+
+    /** Legacy hosts render all actions in the same list. */
+    function DeleteSessionMenuItem({ sessionId, displayTitle, useMenuOpenState, useShortcuts, t: injected }) {
       const translate = slotTranslator(injected)
       const [, setMenuOpen] = useMenuOpenState()
       return h(primitives.MenuItemButton, {
         danger: true,
-        icon: glyph(TRASH_PATHS),
+        icon: trashIcon(),
+        shortcut: useShortcuts
+          ? useShortcuts(rows => rows.find(row => row.id === DELETE_COMMAND))
+          : { keys: ['Ctrl', '+', 'Shift', '+', 'D'], aria: 'Control+Shift+D' },
         onSelect: (event) => {
           setMenuOpen(false)
-          // Ask mode keeps the dialog even when "don't ask again" is ticked: the
-          // file list only exists there, and skipping it would make the feature
-          // silently do nothing.
-          const needsDialog = !artifactsOff() && !artifactsAuto()
-          // Shift-click always asks, even after "don't ask again" was ticked.
-          if (skipConfirm() && !needsDialog && !(event && event.shiftKey)) deleteNow({ sessionId })
-          else openDeleteDialog(sessionId, displayTitle)
+          requestDelete(sessionId, displayTitle, event?.shiftKey)
         },
         children: translate('menu'),
       })
@@ -2623,7 +2720,7 @@ window.__ModuleLoader__.load({
                 if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
                 deleteOneFile(state.dialog === null ? '' : state.dialog.sessionId, row.path)
               },
-            }, glyph(TRASH_PATHS)),
+            }, trashIcon()),
             // One folder per row. What moves is the file, so the thing worth
             // looking at before deciding is where it lives. The button is a
             // SIBLING of the label: inside it, a click would toggle the tick box.
@@ -2638,7 +2735,8 @@ window.__ModuleLoader__.load({
                 if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
                 revealParent(row.path)
               },
-            }, glyph(FOLDER_PATHS)),
+            }, primitives.IconFolderOpenOutlineRegular
+              ? h(primitives.IconFolderOpenOutlineRegular, { size: 16 }) : glyph(FOLDER_PATHS)),
           ))
         }
         if (rows.length > ARTIFACT_ROWS_SHOWN) {
@@ -3320,16 +3418,11 @@ window.__ModuleLoader__.load({
           document.addEventListener('dragstart', onDragStartCapture, true)
           document.addEventListener('dragend', onDragEndCapture, true)
         }
-        // Session menu rows. A package-namespaced id keeps them beside the
-        // shipped pin(100)/rename(200)/fork(300)/archive(400)/session-id(450).
-        slots.inject('sidebar.workspaces.session.menu.item', () => slots.register(
-          { name: 'sidebar.workspaces.session.menu.item', id: `${NS}-multi`, order: 409, locale: NS },
+        slots.inject(SESSION_MENU, () => slots.register(
+          { name: SESSION_MENU, id: `${NS}-multi`, order: 409, locale: NS },
           SelectMultipleMenuItem,
         ))
-        slots.inject('sidebar.workspaces.session.menu.item', () => slots.register(
-          { name: 'sidebar.workspaces.session.menu.item', id: NS, order: 410, locale: NS },
-          DeleteSessionMenuItem,
-        ))
+        slots.inject(SESSION_MENU, () => installDeleteMenu(ctx, slots))
         // The confirmation dialog rides the frame-wide overlay seat.
         slots.inject('shell.overlay', () => slots.register(
           { name: 'shell.overlay', id: `${NS}-dialog`, locale: NS },
