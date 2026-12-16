@@ -37,7 +37,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/DDDMUC/dsh-delete-session.git"
+    "url": "git+https://github.com/dsh-plugin-natural/dsh-delete-session.git"
   },
   "dsh": {
     "bundle": {
